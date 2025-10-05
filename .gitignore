@@ -7,16 +7,13 @@
 *.log
 tmp/
 
+# Bazel
+/bazel-*
+.bazelrc.user
+
 # Direnv
 /.direnv
-
-# Nix
-/result
-
-# CMake
-CMakeFiles
-/build
-/built-*
+.env
 
 # Archives
 *.gz

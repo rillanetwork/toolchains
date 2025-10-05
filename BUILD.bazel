@@ -1,0 +1,188 @@
+load("@aspect_bazel_lib//lib:transitions.bzl", "platform_transition_filegroup")
+load("@llvm-project//:vars.bzl", "LLVM_VERSION_MAJOR")
+load("@tar.bzl", "mtree_mutate", "mtree_spec", "tar")
+load("//build:defs.bzl", "file", "link", "mtree", "null")
+
+BINS = [
+    "@llvm-project//clang:clang",
+    "@llvm-project//clang:clang-format",
+    "@llvm-project//clang-tools-extra/clang-tidy:clang-tidy",
+    "@llvm-project//lld:lld",
+    "@llvm-project//llvm:llvm-ar",
+    "@llvm-project//llvm:llvm-as",
+    "@llvm-project//llvm:llvm-libtool-darwin",
+    "@llvm-project//llvm:llvm-nm",
+    "@llvm-project//llvm:llvm-objcopy",
+    "@llvm-project//llvm:llvm-cov",
+    "@llvm-project//llvm:llvm-dwp",
+    "@llvm-project//llvm:llvm-objdump",
+    "@llvm-project//llvm:llvm-profdata",
+]
+
+mtree(
+    name = "bins_mtree",
+    srcs = BINS,
+    outs = ["bins.mtree"],
+    contents = [
+        file("bin/clang", "@llvm-project//clang:clang"),
+        link(
+            "bin/clang-" + LLVM_VERSION_MAJOR,
+            "clang",
+        ),
+        link("bin/clang++", "clang"),
+        link("bin/clang-cpp", "clang"),
+        link("bin/clangd", "clang"),
+        file("bin/clang-format", "@llvm-project//clang:clang-format"),
+        file("bin/clang-tidy", "@llvm-project//clang-tools-extra/clang-tidy:clang-tidy"),
+        file("bin/lld", "@llvm-project//lld:lld"),
+        link("bin/ld.lld", "lld"),
+        link("bin/ld64.lld", "lld"),
+        link("bin/wasm-ld", "lld"),
+        file("bin/llvm-ar", "@llvm-project//llvm:llvm-ar"),
+        file("bin/llvm-as", "@llvm-project//llvm:llvm-as"),
+        file("bin/llvm-libtool-darwin", "@llvm-project//llvm:llvm-libtool-darwin"),
+        file("bin/llvm-nm", "@llvm-project//llvm:llvm-nm"),
+        file("bin/llvm-objcopy", "@llvm-project//llvm:llvm-objcopy"),
+        link("bin/llvm-strip", "llvm-objcopy"),
+        null("bin/llvm-symbolizer"),
+    ],
+)
+
+mtree_spec(
+    name = "libcxx_include",
+    srcs = ["@llvm-raw//:libcxx_include"],
+)
+
+mtree_mutate(
+    name = "libcxx_include_mtree",
+    mtree = "libcxx_include",
+    package_dir = "include/c++/v1",
+    strip_prefix = "libcxx/include",
+)
+
+mtree_spec(
+    name = "libcxxabi_include",
+    srcs = ["@llvm-raw//:libcxxabi_include"],
+)
+
+mtree_mutate(
+    name = "libcxxabi_include_mtree",
+    mtree = "libcxxabi_include",
+    package_dir = "include/c++/v1",
+    strip_prefix = "libcxxabi/include",
+)
+
+mtree_spec(
+    name = "builtin_headers",
+    srcs = ["@llvm-project//clang:builtin_headers_files"],
+)
+
+mtree_mutate(
+    name = "builtin_headers_mtree",
+    mtree = "builtin_headers",
+    package_dir = "lib/clang/%s/include" % LLVM_VERSION_MAJOR,
+    strip_prefix = "clang/lib/Headers",
+)
+
+LIB_PREFIX = "lib/clang/%s/lib/" % LLVM_VERSION_MAJOR
+
+mtree(
+    name = "libclang_rt.profile_osx_mtree",
+    srcs = ["@llvm-project//compiler-rt:profile"],
+    outs = ["libclang_rt.profile_osx.mtree"],
+    contents = [
+        file(
+            LIB_PREFIX + "darwin/libclang_rt.profile_osx.a",
+            "@llvm-project//compiler-rt:profile",
+        ),
+    ],
+)
+
+mtree(
+    name = "libclang_rt.profile_aarch64_mtree",
+    srcs = ["@llvm-project//compiler-rt:profile"],
+    outs = ["libclang_rt.profile_aarch64.mtree"],
+    contents = [
+        file(
+            LIB_PREFIX + "linux/libclang_rt.profile-aarch64.a",
+            "@llvm-project//compiler-rt:profile",
+        ),
+    ],
+)
+
+mtree(
+    name = "libclang_rt.profile_x86_64_mtree",
+    srcs = ["@llvm-project//compiler-rt:profile"],
+    outs = ["libclang_rt.profile_x86_64.mtree"],
+    contents = [
+        file(
+            LIB_PREFIX + "linux/libclang_rt.profile-x86_64.a",
+            "@llvm-project//compiler-rt:profile",
+        ),
+    ],
+)
+
+alias(
+    name = "libclang_rt_mtree",
+    actual = select({
+        "@bazel_tools//src/conditions:darwin": ":libclang_rt.profile_osx_mtree",
+        "@bazel_tools//src/conditions:linux_aarch64": ":libclang_rt.profile_aarch64_mtree",
+        "@bazel_tools//src/conditions:linux_x86_64": ":libclang_rt.profile_x86_64_mtree",
+    }),
+)
+
+genrule(
+    name = "mtree",
+    srcs = [
+        ":bins_mtree",
+        ":builtin_headers_mtree",
+        ":libclang_rt_mtree",
+        ":libcxx_include_mtree",
+        ":libcxxabi_include_mtree",
+    ],
+    outs = ["mtree_spec.mtree"],
+    cmd = """\
+        cat $(location :bins_mtree) >> $(@)
+        cat $(location :builtin_headers_mtree) >> $(@)
+        cat $(location :libclang_rt_mtree) >> $(@)
+        cat $(location :libcxx_include_mtree) >> $(@)
+        cat $(location :libcxxabi_include_mtree) >> $(@)
+    """,
+)
+
+tar(
+    name = "archive",
+    srcs = BINS + [
+        "@llvm-project//clang:builtin_headers_files",
+        "@llvm-project//compiler-rt:profile",
+        "@llvm-raw//:libcxx_include",
+        "@llvm-raw//:libcxxabi_include",
+    ],
+    args = [
+        "--options",
+        "zstd:compression-level=22",
+    ],
+    compress = "zstd",
+    mtree = ":mtree",
+)
+
+PLATFORMS = [
+    "@zig_sdk//platform:darwin_amd64",
+    "@zig_sdk//platform:darwin_arm64",
+    "@zig_sdk//libc_aware/platform:linux_arm64_musl",
+    "@zig_sdk//libc_aware/platform:linux_amd64_musl",
+]
+
+[
+    platform_transition_filegroup(
+        name = platform.split(":")[1],
+        srcs = [":archive"],
+        target_platform = platform,
+    )
+    for platform in PLATFORMS
+]
+
+filegroup(
+    name = "all_platforms",
+    srcs = [platform.split(":")[1] for platform in PLATFORMS],
+)
